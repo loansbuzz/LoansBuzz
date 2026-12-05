@@ -34,7 +34,7 @@ function App() {
         <main className="flex-1 pt-[110px]">
 
           <Routes>
-            <Route path="/" element={<Home />} />
+            <Route path="/" element={<ProtectedRoute><Home /></ProtectedRoute>} />
             <Route path="/about" element={<About />} />
             <Route path="/loans" element={<Loans />} />
             <Route path="/loans/:type" element={<Loans />} />

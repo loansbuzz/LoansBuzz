@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Card } from './ui/card';
-import { loginUser, signupUser, saveAuthSession, getStoredAuth } from '../lib/auth';
+import { loginUser, signupUser } from '../lib/auth';
 import { toast } from 'sonner';
 
 type AuthMode = 'login' | 'signup';
@@ -41,22 +41,14 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   const location = useLocation();
   const text = authText[mode];
 
-  useEffect(() => {
-    const session = getStoredAuth();
-    if (session) {
-      navigate('/', { replace: true });
-    }
-  }, [navigate]);
-
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLoading(true);
 
     try {
-      const session =
-        mode === 'login'
-          ? await loginUser(email, password)
-          : await signupUser(name, email, password);
+      await (mode === 'login'
+          ? loginUser(email, password)
+          : signupUser(name, email, password));
 
       toast.success(mode === 'login' ? 'Logged in successfully!' : 'Account created successfully!');
 

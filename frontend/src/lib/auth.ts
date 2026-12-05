@@ -48,6 +48,17 @@ function readSessionFromLegacyStorage(): AuthSession | null {
   }
 }
 
+export function getTokenExpiry(token: string): number {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts.some(part => !part)) return 0;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return Number.isFinite(payload.exp) ? payload.exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function getStoredAuth(): AuthSession | null {
   const savedAuth = window.localStorage.getItem(STORAGE_AUTH_KEY);
 
@@ -55,7 +66,11 @@ export function getStoredAuth(): AuthSession | null {
     try {
       const parsed = JSON.parse(savedAuth) as Partial<AuthSession>;
       if (parsed?.token && parsed?.user) {
-        return { token: parsed.token, user: parsed.user };
+        if (getTokenExpiry(parsed.token) > Date.now()) {
+          return { token: parsed.token, user: parsed.user };
+        }
+        clearAuthStorageSilently();
+        return null;
       }
     } catch {
       // Fall back to the legacy key format below.
@@ -64,8 +79,9 @@ export function getStoredAuth(): AuthSession | null {
 
   const legacySession = readSessionFromLegacyStorage();
 
-  if (legacySession) {
-    saveAuthSession(legacySession);
+  if (legacySession && getTokenExpiry(legacySession.token) <= Date.now()) {
+    clearAuthStorageSilently();
+    return null;
   }
 
   return legacySession;
@@ -266,10 +282,9 @@ export async function getCurrentUser(token?: string): Promise<AuthUser | null> {
     headers: { Authorization: `Bearer ${activeToken}` },
   });
 
-  if (!response.ok) {
-    return null;
-  }
+  if (response.status === 401) return null;
+  if (!response.ok) throw new Error('Unable to check your session.');
 
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json();
   return (data as { user?: AuthUser }).user || null;
 }
