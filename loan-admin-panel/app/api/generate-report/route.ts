@@ -375,18 +375,42 @@ async function callOptimCibil(input: {
   const report = responseObject(business?.GetCustomerAssetsSuccess);
   const providerFailure = business?.GetCustomerAssetsError?.Failure;
   const responseStatus = business?.ResponseStatus;
-  const messages = [providerFailure?.Message, data.error, data.msg, data.message, wrapper?.error, reportResponse?.error, nestedWrapper?.error]
+  const messages = [providerFailure?.Message, envelope?.error, data.error, data.msg, data.message, wrapper?.error, reportResponse?.error, nestedWrapper?.error]
     .filter((v): v is string => typeof v === "string");
   const verificationPending = messages.some(m => /IV status.*IN_PROGRESS/i.test(m));
   // Never log or return unfiltered provider free text: it can contain personal data.
-  const errorCode = safeCode(data.error_code);
-  const failureStage = safeCode(data.failure_stage);
+  // Optim can return failures at either top level OR under `data`.
+  // A status 303 response has no report_response and must be handled as
+  // an application failure, not an "unrecognized success".
+  const errorCode = safeCode(data.error_code) ?? safeCode(envelope?.error_code);
+  const failureStage = safeCode(data.failure_stage) ?? safeCode(envelope?.failure_stage);
   const providerStatus = typeof data.status === "number" || (typeof data.status === "string" && /^\d{3}$/.test(data.status)) ? Number(data.status) : null;
   const transaction = envelope?.transaction_uuid ?? data.transaction_uuid;
   const transactionUuid = typeof transaction === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transaction) ? transaction : null;
   const selectionFailure = errorCode === "NO_ELIGIBLE_PROVIDER" || failureStage === "PROVIDER_SELECTION";
   const missingRaw = responseObject(data.data)?.provider_missing_fields;
   const missingFields = missingFieldNames(missingRaw);
+  const refundPresent = Object.prototype.hasOwnProperty.call(data, "refund");
+  // Preserve only a documented-type primitive in diagnostics; never assume
+  // that refund field presence means a refund was issued.
+  const refundValue = typeof data.refund === "boolean" ||
+    typeof data.refund === "number" ? data.refund : null;
+  const refundType = refundPresent ? typeof data.refund : "absent";
+  const providerErrorPresent = typeof envelope?.error === "string";
+  if (providerStatus !== null && providerStatus !== 200) {
+    console.warn("[OPTIM] application failure diagnostics", {
+      providerStatus,
+      httpStatus: res.status,
+      errorCode,
+      failureStage,
+      providerErrorPresent,
+      refundPresent,
+      refundType,
+      refundValue,
+      transactionUuidPresent: Boolean(transactionUuid),
+      // Customer data, provider free-text errors, and secrets are not logged.
+    });
+  }
   if (selectionFailure) {
     console.info("[OPTIM] PROVIDER SELECTION DIAGNOSTICS", {
       status: providerStatus,
@@ -419,6 +443,10 @@ async function callOptimCibil(input: {
     reportPresent: Boolean(report),
     errorCode, failureStage,
     errorFieldPresent: messages.length > 0,
+    nestedErrorCodePresent: Boolean(safeCode(envelope?.error_code)),
+    refundPresent,
+    refundType,
+    refundValue,
     verificationPending,
   });
 
@@ -440,13 +468,21 @@ async function callOptimCibil(input: {
   optimDebug("result checks", { ...checks, failedChecks, accepted: ok, scoreAvailable: score !== null });
   if (!ok) console.warn("[OPTIM] report rejected", { httpStatus: res.status, matchedPath: matched?.path ?? "NO MATCH", failedChecks, errorCode, failureStage, verificationPending });
 
-  const fallbackCode = !res.ok ? "PROVIDER_HTTP_ERROR" : !matched ? "UNRECOGNIZED_RESPONSE_STRUCTURE" : "PROVIDER_RESPONSE_FAILED";
+  const fallbackCode = !res.ok
+    ? "PROVIDER_HTTP_ERROR"
+    : providerStatus !== null && providerStatus !== 200
+    ? "PROVIDER_APPLICATION_ERROR"
+    : !matched
+    ? "UNRECOGNIZED_RESPONSE_STRUCTURE"
+    : "PROVIDER_RESPONSE_FAILED";
   const error = verificationPending ? "Customer identity verification is in progress. Confirm verification status with Optim before requesting again."
     : res.status === 401 || res.status === 403 ? "Optim rejected provider authentication or access. Check API credentials and service permissions."
     : !res.ok ? `Optim returned HTTP ${res.status}. Check provider status before retrying.`
     : selectionFailure ? (missingFields.length
       ? `Optim could not select a CIBIL provider. Reported missing fields: ${missingFields.join(", ")}. Confirm the required values with Optim.`
       : "Optim could not select an eligible CIBIL provider. Check service configuration and required fields with Optim.")
+    : providerStatus !== null && providerStatus !== 200
+      ? `Optim did not generate the CIBIL report (application status ${providerStatus}). Check the provider error code and transaction status before retrying.`
     : !matched ? "Optim returned an unrecognized response structure. Check server diagnostic logs."
     : report?.Asset?.SafetyCheckFailure === true ? "Provider safety check failed. Report cannot be displayed."
     : "Optim did not confirm a successful credit report. Check provider status before retrying.";
@@ -460,7 +496,7 @@ async function callOptimCibil(input: {
     creditSummary: ok && isRecord(report?.CreditSummaryData) ? report.CreditSummaryData : null,
     error: ok ? "" : error,
     errorCode: ok ? null : errorCode ?? fallbackCode,
-    failureStage: ok ? null : failureStage ?? "PROVIDER_RESPONSE_VALIDATION",
+    failureStage: ok ? null : failureStage ?? (providerStatus !== null && providerStatus !== 200 ? "PROVIDER_APPLICATION_FAILURE" : "PROVIDER_RESPONSE_VALIDATION"),
     verificationPending,
   };
 }

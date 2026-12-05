@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Bell, Mail, Users, ArrowRight, LayoutDashboard, Shield } from "lucide-react";
+import RazorpayCheckout from "./components/RazorpayCheckout";
 
 export default function Home() {
   return (
@@ -115,6 +116,9 @@ export default function Home() {
           </Link>
 
         </div>
+      </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-10">
+        <RazorpayCheckout />
       </div>
     </main>
   );
